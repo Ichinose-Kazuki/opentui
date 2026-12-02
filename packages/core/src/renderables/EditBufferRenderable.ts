@@ -1,6 +1,7 @@
 import { Renderable, type RenderableOptions, type NativeRenderableIntegration } from "../Renderable.js"
 import { convertGlobalToLocalSelection, Selection, type LocalSelectionBounds } from "../lib/selection.js"
 import { EditBuffer, type LogicalCursor } from "../edit-buffer.js"
+import { getWordLikeRanges } from "../lib/word-boundaries.js"
 import { EditorView, type VisualCursor } from "../editor-view.js"
 import { RGBA, parseColor } from "../lib/RGBA.js"
 import { scrollOnce, wheelDirection } from "../lib/scroll-chain.js"
@@ -1031,30 +1032,68 @@ export abstract class EditBufferRenderable extends Renderable implements LineInf
     return true
   }
 
-  /** Moves to the next word boundary; select extends the document cell range. */
+  /**
+   * The document cell offset of the next word start under ICU segmentation, or
+   * null when the runtime has no segmenter. The end of the buffer stands in for
+   * a word start past the last word.
+   */
+  private nextSegmentedWordOffset(): number | null {
+    const text = this.editBuffer.getText()
+    const ranges = getWordLikeRanges(text)
+    if (!ranges) return null
+    const cursor = this.editBuffer.getCursorPosition()
+    const index = this.editBuffer.cellOffsetToStringIndex(cursor.offset)
+    for (const range of ranges) {
+      if (range.start > index) return this.editBuffer.stringIndexToCellOffset(range.start)
+    }
+    return this.editBuffer.stringIndexToCellOffset(text.length)
+  }
+
+  /**
+   * The document cell offset of the previous word start under ICU segmentation,
+   * or null when the runtime has no segmenter. A cursor inside a word resolves
+   * to that word's own start.
+   */
+  private prevSegmentedWordOffset(): number | null {
+    const ranges = getWordLikeRanges(this.editBuffer.getText())
+    if (!ranges) return null
+    const cursor = this.editBuffer.getCursorPosition()
+    const index = this.editBuffer.cellOffsetToStringIndex(cursor.offset)
+    let start = 0
+    for (const range of ranges) {
+      if (range.start >= index) break
+      start = range.start
+    }
+    return this.editBuffer.stringIndexToCellOffset(start)
+  }
+
+  /** Moves to the next word start; select extends the document cell range. */
   public moveWordForward(options?: { select?: boolean }): boolean {
     const select = options?.select ?? false
     if (!select && this.collapseSelectionToEdge("end")) return true
     this.updateSelectionForMovement(select, true)
-    const nextWord = this.editBuffer.getNextWordBoundary()
-    this.editBuffer.setCursorByOffset(nextWord.offset)
+    const nextOffset = this.nextSegmentedWordOffset() ?? this.editBuffer.getNextWordBoundary().offset
+    this.editBuffer.setCursorByOffset(nextOffset)
+    this.editorView._keepCursorOutside(1)
     if (select) this.updateSelectionForMovement(true, false)
     this.requestRender()
     return true
   }
 
-  /** Moves to the previous word boundary; select extends the document cell range. */
+  /** Moves to the previous word start; select extends the document cell range. */
   public moveWordBackward(options?: { select?: boolean }): boolean {
     const select = options?.select ?? false
     if (!select && this.collapseSelectionToEdge("start")) return true
     this.updateSelectionForMovement(select, true)
-    const prevWord = this.editBuffer.getPrevWordBoundary()
-    this.editBuffer.setCursorByOffset(prevWord.offset)
+    const prevOffset = this.prevSegmentedWordOffset() ?? this.editBuffer.getPrevWordBoundary().offset
+    this.editBuffer.setCursorByOffset(prevOffset)
+    this.editorView._keepCursorOutside(-1)
     if (select) this.updateSelectionForMovement(true, false)
     this.requestRender()
     return true
   }
 
+  /** Deletes to the next word start, the same boundary the cursor moves to. */
   public deleteWordForward(): boolean {
     if (this.hasSelection()) {
       this.deleteSelectedText()
@@ -1062,10 +1101,11 @@ export abstract class EditBufferRenderable extends Renderable implements LineInf
     }
 
     const currentCursor = this.editBuffer.getCursorPosition()
-    const nextWord = this.editBuffer.getNextWordBoundary()
+    const nextOffset = this.nextSegmentedWordOffset() ?? this.editBuffer.getNextWordBoundary().offset
 
-    if (nextWord.offset > currentCursor.offset) {
-      this.editBuffer.deleteRange(currentCursor.row, currentCursor.col, nextWord.row, nextWord.col)
+    if (nextOffset > currentCursor.offset) {
+      const next = this.editBuffer.offsetToPosition(nextOffset)
+      if (next) this.editBuffer.deleteRange(currentCursor.row, currentCursor.col, next.row, next.col)
     }
 
     this._ctx.clearSelection()
@@ -1073,6 +1113,7 @@ export abstract class EditBufferRenderable extends Renderable implements LineInf
     return true
   }
 
+  /** Deletes from the previous word start, the same boundary the cursor moves to. */
   public deleteWordBackward(): boolean {
     if (this.hasSelection()) {
       this.deleteSelectedText()
@@ -1080,10 +1121,11 @@ export abstract class EditBufferRenderable extends Renderable implements LineInf
     }
 
     const currentCursor = this.editBuffer.getCursorPosition()
-    const prevWord = this.editBuffer.getPrevWordBoundary()
+    const prevOffset = this.prevSegmentedWordOffset() ?? this.editBuffer.getPrevWordBoundary().offset
 
-    if (prevWord.offset < currentCursor.offset) {
-      this.editBuffer.deleteRange(prevWord.row, prevWord.col, currentCursor.row, currentCursor.col)
+    if (prevOffset < currentCursor.offset) {
+      const prev = this.editBuffer.offsetToPosition(prevOffset)
+      if (prev) this.editBuffer.deleteRange(prev.row, prev.col, currentCursor.row, currentCursor.col)
     }
 
     this._ctx.clearSelection()

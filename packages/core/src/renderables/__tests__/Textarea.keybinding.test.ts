@@ -1811,7 +1811,8 @@ describe("Textarea - Keybinding Tests", () => {
       expect(editor.logicalCursor.col).toBe(5)
 
       currentMockInput.pressKey("d", { meta: true })
-      expect(editor.plainText).toBe("hellotest")
+      // Word deletion stops at the next word start, so the space goes first.
+      expect(editor.plainText).toBe("helloworld test")
       expect(editor.logicalCursor.col).toBe(5)
     })
 
@@ -1866,7 +1867,8 @@ describe("Textarea - Keybinding Tests", () => {
       expect(editor.logicalCursor.col).toBe(5)
 
       currentMockInput.pressKey("DELETE", { meta: true })
-      expect(editor.plainText).toBe("hellotest")
+      // Word deletion stops at the next word start, so the space goes first.
+      expect(editor.plainText).toBe("helloworld test")
       expect(editor.logicalCursor.col).toBe(5)
     })
 
@@ -1921,7 +1923,8 @@ describe("Textarea - Keybinding Tests", () => {
       expect(editor.logicalCursor.col).toBe(5)
 
       currentMockInput.pressKey("DELETE", { ctrl: true })
-      expect(editor.plainText).toBe("hellotest")
+      // Word deletion stops at the next word start, so the space goes first.
+      expect(editor.plainText).toBe("helloworld test")
       expect(editor.logicalCursor.col).toBe(5)
     })
 
