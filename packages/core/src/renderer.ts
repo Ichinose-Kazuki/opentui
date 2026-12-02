@@ -490,6 +490,32 @@ function runCleanups(cleanups: readonly (() => void)[]): void {
   if (failure) throw failure.error
 }
 
+// Selection can begin from a container's blank margin: when the pressed cell belongs to a
+// non-selectable renderable, anchor the selection on the nearest selectable descendant in the
+// same row so a drag that starts in the gutter still selects the text it crosses.
+function findSelectableDescendant(renderable: Renderable | null, x: number, y: number): Renderable | null {
+  if (!renderable) return null
+  let best: Renderable | null = null
+  let bestDistance = Number.POSITIVE_INFINITY
+  const visit = (node: Renderable) => {
+    for (const child of node.getChildren()) {
+      if (child.isDestroyed) continue
+      if (child.selectable && child.y <= y && y < child.y + child.height) {
+        const left = child.x
+        const right = child.x + child.width
+        const distance = x < left ? left - x : x >= right ? x - (right - 1) : 0
+        if (distance < bestDistance) {
+          bestDistance = distance
+          best = child
+        }
+      }
+      if (child.getChildrenCount() > 0) visit(child)
+    }
+  }
+  visit(renderable)
+  return best
+}
+
 // Captured stdout is bounded in bytes (see `collapse`); writer commits are not. One native split render admits at most
 // the Session output capacity at 24 bytes per snapshot cell, so each batch takes head commits up to that many cells,
 // and a larger single commit is refused.
@@ -4042,21 +4068,23 @@ export class CliRenderer extends EventEmitter implements RenderContext {
     const maybeRenderable = Renderable.renderablesByNumber.get(maybeRenderableId)
 
     if (press && !mouseEvent.modifiers.ctrl) {
+      const hitRenderable = maybeRenderable && !maybeRenderable.isDestroyed ? maybeRenderable : null
       const canStartSelection = Boolean(
-        maybeRenderable &&
-        maybeRenderable.selectable &&
-        !maybeRenderable.isDestroyed &&
-        maybeRenderable.shouldStartSelection(mouseEvent.x, mouseEvent.y),
+        hitRenderable && hitRenderable.selectable && hitRenderable.shouldStartSelection(mouseEvent.x, mouseEvent.y),
       )
+      // A press in a container's margin anchors on the selectable content it lines up with.
+      const anchorRenderable = canStartSelection
+        ? hitRenderable
+        : findSelectableDescendant(hitRenderable, mouseEvent.x, mouseEvent.y)
 
-      if (canStartSelection && maybeRenderable) {
+      if (anchorRenderable) {
         this.startSelection(
-          maybeRenderable,
+          anchorRenderable,
           mouseEvent.x,
           mouseEvent.y,
-          this.nextClickBehavior(maybeRenderable, mouseEvent.x, mouseEvent.y),
+          this.nextClickBehavior(hitRenderable ?? anchorRenderable, mouseEvent.x, mouseEvent.y),
         )
-        this.dispatchMouseEvent(maybeRenderable, mouseEvent)
+        if (hitRenderable) this.dispatchMouseEvent(hitRenderable, mouseEvent)
         return true
       }
     }
